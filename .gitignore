@@ -1,0 +1,19 @@
+# Entornos virtuales y cachés de uv / Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+Datos/
+
+# Datos, modelos pesados y secretos
+*.parquet
+*.csv
+*.pkl
+*.log
+.env
+
+# Entorno / IDE
+.DS_Store
