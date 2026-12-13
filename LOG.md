@@ -1161,3 +1161,122 @@ Fecha: 12/12/2026
   (profundidad 3-4, fuera de concurso).
 - Al cierre: commit + push a GitHub para continuar mañana en el
   otro equipo.
+
+PLAYGROUND S6E12 — JORNADA 11: BLOQUE 3 (I) — GRIDSEARCH DEL CAMPEÓN
+
+Fecha: 13/12/2026
+
+# Contexto:
+
+- Dataset activo: train_ampliado sin total_working_years
+  (704.689, 27 col). Concurso cerrado en J10 con LightGBM campeón
+  (0.8344 ± 0.0004). Fase de afinado: GridSearchCV sobre el
+  ganador, después del estudio conceptual del modelo.
+- Gestión de repos: lección del día anterior — el equipo nuevo
+  había descargado ZIP de GitHub (archivos sin historia git).
+  Solución: git clone real + copia de lo nuevo de hoy. Regla
+  apuntada: para continuar historia entre equipos, SIEMPRE clone,
+  nunca ZIP.
+
+# 1. Estudio del LightGBM (antes de tunear, entender):
+
+- Mecánica: gradient boosting en cadena — cada árbol predice los
+  RESIDUOS del conjunto anterior, corrección multiplicada por
+  learning_rate (pasos finos acumulados).
+- Dos trucos de ingeniería del "Light": leaf-wise (crece la hoja
+  de mayor ganancia, no por niveles) e histogramas (umbrales
+  bucketizados, 255 bins → entrenamiento muy rápido).
+- Mapa de parámetros por pregunta:
+  (a) Presupuesto: n_estimators + learning_rate (socios
+      inseparables — bajar lr sin subir árboles es aprender menos).
+  (b) Complejidad por árbol: num_leaves (EL principal), max_depth,
+      min_child_samples (hojas pequeñas = memorización).
+  (c) Aleatoriedad/generalización: subsample, colsample_bytree,
+      reg_alpha/reg_lambda.
+  (d) Del problema: scale_pos_weight (4.62 — CORRECCIÓN de la
+      asesora: dije 5.62 por error; 1/0.1779 = total/pos, la
+      fórmula correcta es neg/pos = 0.8221/0.1779 ≈ 4.62 — como
+      calculaba el código desde J10).
+- Devuelve: predict_proba (sigmoid sobre la suma de árboles;
+  infladas por scale_pos_weight), predict, feature_importances_,
+  SHAP nativo por TreeExplainer, booster_ (trees_to_dataframe()
+  para autopsia de splits).
+
+# 2. GridSearchCV sobre el campeón:
+
+- Setup: pipeline cargada de joblib como plantilla (hereda
+  defaults y scale_pos_weight), cv idéntico al concurso
+  (StratifiedKFold 5, shuffle, rs42), scoring='roc_auc'.
+- param_grid (108 combos = 3×3×3×2×2 × 5 folds = 540 fits):
+  num_leaves [31, 63, 127], n_estimators [200, 400, 600],
+  learning_rate [0.01, 0.05, 0.1], min_child_samples [50, 100],
+  colsample_bytree [0.8, 1.0]. lr=0.01 añadido a mano para
+  explorar afinado fino con más árboles.
+- Bugs del camino (lecciones de método):
+  1. GridSearchCV creado ≠ GridSearchCV ejecutado: sin .fit no
+     hay cv_results_ (AttributeError). La construcción solo arma
+     la máquina.
+  2. 'roc-auc' no existe: el scorer es 'roc_auc' (guion bajo).
+     sklearn valida parámetros EN EL FIT, no al construir — por
+     eso el error salió tarde y el run "murió en décimas".
+  3. params con doble guion bajo (clasificador__num_leaves...) —
+     verificado, estaba bien.
+- Resultados (pd.DataFrame(cv_results_) + json_normalize de
+  params + concat):
+  - BUG CAZADO: concat(axis=1) desalineado — el reset_index iba
+    solo en las métricas, los índices no casaban → NaN en
+    silencio. LECCIÓN: concat(axis=1) alinea por ÍNDICE, no por
+    posición; si no casan, rellena NaN sin avisar. Resetear
+    ANTES de partir. (Familia del value_counts()[0] de J1:
+    pandas presupone, hay que saber qué presupone.)
+- GANADOR: num_leaves=31, lr=0.05, n_estimators=400,
+  colsample_bytree=0.8, min_child_samples=100.
+- best_score: 0.834841 (± 0.000362).
+
+# 3. Veredicto del tuning:
+
+- Ganancia vs defaults: best_score − 0.834437 = +0.000404
+  (calculada por código, documentada).
+- Lecturas del top-10:
+  - num_leaves=31 (default) BARRE: no hay complejidad extra que
+    exprimir—> coherente con señal lineal-aditiva + quiebre fino.
+  - lr=0.05 gana al 0.1 default; el 0.01 no funcionó (ranks 104-107,
+    0.82-0.83 incluso con 600 árboles): presupuesto de aprendizaje
+    insuficiente. lr y n_estimators son socios.
+  - colsample=0.8 acompaña a los 4 primeros: la única aportación
+    propia sobre defaults (reparte crédito entre variables
+    colineales).
+  - min_child_samples 50 vs 100: indiferente (5º decimal).
+- DECISIÓN: se adopta el tuneado como campeón (coste cero, top-4
+  consistente entre folds, regla de Kaggle: décimas de milésima
+  deciden ranking). Con honestidad: la ganancia es terciartina.
+- HALLAZGO CONCEPTUAL: el default de LGBM está a 0.04% del óptimo
+  de 108 combos → TECHO DE HIPERPARÁMETROS alcanzado. El recorrido
+  real está en feature engineering y ablations, no en la máquina.
+- Persistencia: grid.best_estimator_ (refit incluido) →
+  ../Modelos/lgbm_tuneado.joblib ("Modelo guardado correctamente").
+
+# 4. Falsables del tuning (balance):
+
+- "Ganará lr 0.05 / 400-600 árboles con AUC 0.835-0.838" →
+  PARCIAL: acertó lr y horquilla de n_estimators, pero la ganancia
+  real (+0.0004) quedó por debajo del rango predicho (0.835 no se
+  alcanza: 0.8348). Defaults cuasi-óptimos, como se advirtió.
+- "num_leaves 63 podría rascar" → PINCHADA: 31 gana de calle.
+
+# Próxima jornada (J12):
+
+- SHAP del campeón TUNEADO (receta dominada: fit → DataFrame con
+  get_feature_names_out → TreeExplainer → beeswarm). Contrastes:
+  ¿jerarquía burnout/engagement/manager se mantiene?, ¿la rodilla
+  de overtime sigue en ~18h?, ¿colsample=0.8 redistribuyó crédito?
+- Decisiones de FE sobre ese retrato: overtime_mayor_18 (binaria,
+  doble respaldo EDA+SHAP) como candidata estrella; scatter de
+  salary_hike_pct pendiente (¿artefacto del OrdinalEncoder o señal
+  rara real?).
+- Si el FE promete: versionado V0/V1 con criterio firmado antes de
+  mirar (método de siempre).
+- Pendientes anotados del bloque: ablation con/sin datos
+  originales, colapso de niveles enanos (gender x2, Recruiter),
+  poda de refutadas tras primer ciclo, árbol diagnóstico opcional.
+- Al cierre: commit + push a GitHub.

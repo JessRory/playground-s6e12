@@ -22,6 +22,7 @@ dependencies = [
     { name = "pandas" },
     { name = "pytest" },
     { name = "scipy" },
+    { name = "seaborn" },
 ]
 
 [package.metadata]
@@ -30,6 +31,7 @@ requires-dist = [
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "scipy", specifier = ">=1.15.3" },
+    { name = "seaborn", specifier = ">=0.13.2" },
 ]
 
 [[package]]
