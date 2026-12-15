@@ -1280,3 +1280,276 @@ Fecha: 13/12/2026
   originales, colapso de niveles enanos (gender x2, Recruiter),
   poda de refutadas tras primer ciclo, árbol diagnóstico opcional.
 - Al cierre: commit + push a GitHub.
+
+PLAYGROUND S6E12 — JORNADA 12: BLOQUE 3 (II) — SHAP DEL CAMPEÓN + FEATURE ENGINEERING V1
+
+Fecha: 14/12/2026
+
+# Contexto:
+
+- Dataset activo: train_ampliado sin total_working_years
+  (704.689, 27 col). Campeón: LightGBM tuneado (J11,
+  0.834841), persistido en ../Modelos/lgbm_tuneado.joblib.
+- Objetivo: retrato SHAP del campeón afinado y decisiones de
+  feature engineering sobre él (regla de J12: FE se decide
+  sobre el retrato del modelo definitivo, no sobre borradores).
+
+# 1. SHAP del campeón tuneado
+
+- Receta dominada (fit → DataFrame con get_feature_names_out →
+  TreeExplainer → beeswarm) sin incidentes.
+- RESULTADO: beeswarm CASI CALCADO al del modelo default:
+  misma jerarquía (burnout #1, engagement, manager_support,
+  salary_hike_anomalía, grises, overtime discreto), mismas
+  direcciones y formas.
+- ÚNICO cambio: colas MÁS ESTIRADAS en los extremos (burnout
+  hasta ~+2.0 vs ~+1.7 del default; engagement espejo
+  protector). Mecánica: 400 árboles a lr 0.05 acumulan más
+  correcciones finas que 100 a 0.1 → más contundencia en las
+  zonas de señal clara. AUC casi igual, nitidez mayor.
+
+# 2. Scatters dirigidos (las dos no-linealidades del top-10)
+
+## 2a. Overtime: rodilla confirmada por TERCERA vía
+
+- Scatter del tuneado: 0-2h protección fuerte (~-1.0);
+  2-18h MESETA CON ESCALONES (no plana: sube suave ~8-10 y
+  ~14-16 — dosis gradual, no zona muerta); ~18-19h RODILLA en
+  el mismo sitio que el default; despegue vertical hasta +0.9.
+- Triple respaldo consumado: tramos EDA (lift 3.28 en 17+) +
+  SHAP default + SHAP tuneado. overtime_mayor_18 sale para el
+  FE con todas las de la ley.
+- Matiz fino para la FE: la meseta escalonada sugiere que la
+  binaria pura podría dejar migas; alternativa de lujo = tramos
+  0-2/2-18/18+ (o binaria + numérica conviviendo).
+
+## 2b. Salary_hike: el misterio de la anomalía, RESUELTO
+
+- La "subida salarial → más abandono" del beeswarm era una
+  CURVA EN U: 0% subida → contribución máxima al abandono
+  (~+1.0); descenso monótono hasta mínimo en ~13-16% (zona de
+  máxima retención); rebote desde ~18% (+0.4-0.5).
+- NO es artefacto del OrdinalEncoder (delataría forma errática/
+  quebrada; es curva suave simétrica con dos rodillas) → señal
+  estructural REAL del dataset.
+- Hipótesis interpretativa (documentada como hipótesis, no
+  conclusión; dataset sintético): los de 0% subida = descontentos
+  crónicos; los de subida alta = perfiles codiciados por el
+  mercado (la subida como síntoma de empleabilidad, no medicina).
+  Corroboración cruzando con income/performance_rating: fuera
+  de alcance de este proyecto.
+
+# 3. Feature engineering V1: overtime_mayor_18
+
+- Diseño: CONVIVENCIA (columna nueva junto a la original, sin
+  sustituir) — la binaria captura el quiebre, la numérica
+  conserva la dosis suave de la meseta. Filosofía del proyecto:
+  la poda se decide con evidencia delante, no a priori.
+- Mecánica de la binaria entendida: comparación vectorizada
+  fila a fila (>= 18 → True/False → astype(int)), NO filtro —
+  nada se elimina; los que no cruzan quedan como 0 (afirmación:
+  "por debajo del quiebre"), matices vía la original que convive.
+- Sanity check ✓: proporción en 18+ = 0.72% (cuadra con p99=17.4
+  de la J5 y con el tramo 17+ del EDA ~1.2%); columna original
+  intacta (min 0, max 35, mean 6.1).
+- BUG CONCEPTUAL CAZADO en el review (el más sutil del proyecto):
+  la pipeline cargada del joblib lleva CONGELADAS las listas de
+  columnas del ColumnTransformer dentro del objeto — pasarle
+  train_v1 con NUM_COLS_V1 no cambia nada: la columna nueva se
+  IGNORA EN SILENCIO → la V1 habría medido un placebo (empate
+  fabricado, no medido). ARREGLO: función constructora
+  construye_pipeline(num_cols, cat_cols) — reconstrucción con
+  listas explícitas, reutilizable para V2+.
+- Bug adicional cazado: cross_val_score llamando a `modelo`
+  (vieja) en vez de `modelo_v1`; y faltaban los hiperparámetros
+  GANADORES del GridSearch en el LGBMClassifier reconstruido
+  (comparación viciada: cambia la feature Y el modelo). Con
+  mismo modelo+cv+scoring, lo único variable = la columna nueva.
+- CRITERIO FIRMADO antes de mirar: adopta si ≥ +0.002 de AUC;
+  0 a +0.002 empate documentado, no se adopta; negativo descarta.
+- RESULTADO V1: [0.8348, 0.8345, 0.8345, 0.8352, 0.8354] →
+  0.834848 ± 0.000375 vs V0 0.834841 → +0.000007 (6º decimal).
+  EMPATE TÉCNICO (la std es ~50x la diferencia) → NO SE ADOPTA.
+- Falsable de la tarde CLAVADA (0.8346-0.8352): la rodilla ya
+  la encontraba el modelo solo; la binaria le regala el split
+  pero no aporta información nueva.
+- LECTURA DE FONDO: en LightGBM, el FE por tramos de una
+  no-linealidad que el modelo YA captura es redundante — la
+  binaria habría ayudado a la logística (que no puede doblar la
+  rodilla), pero no al ganador. Regla "primero tunea, luego FE"
+  VALIDADA: sobre el default, +0.0002 habrían parecido ganancia.
+  Resultado valioso igualmente: "no aporta" con número, no por
+  intuición.
+
+# 4. Decisión sobre la V2 (salary_hike tramos)
+
+- NO SE EJECUTA. Extrapolación razonada y documentada: la V1
+  demostró el patrón (tramos de no-linealidad ya aprendida →
+  empate en el 6º decimal); el salary_hike es el mismo caso
+  (el scatter del tuneado ya dibuja la U aprendida). Resultado
+  esperado de V2: 0.8348 ± 0.0004, indistinguible. Se ahorra el
+  presupuesto para interrogantes genuinos. Queda como
+  extrapolación NO medida — honesto y suficiente.
+
+# Balance del capítulo FE:
+
+- CERRADO: no-linealidades de overtime y salary_hike
+  documentadas e interpretadas (hallazgos reales de
+  interpretación del fenómeno), pero el FE derivado de ellas no
+  aporta al modelo ganador. V0 (dataset actual) sigue siendo el
+  dataset de modelado.
+
+# Próxima jornada (J13):
+
+- ABLATION con/sin datos originales (deuda más vieja del
+  proyecto, firmada en J1): cambia FILAS de entrenamiento, no
+  columnas — el interrogante genuino que queda con recorrido
+  real (3er-4º decimal posible). Pensar diseño: misma pipeline,
+  mismo cv, V0-ampliado (704.689) vs V0-sintético (699.689).
+- Poda de refutadas (experimento "todas vs núcleo") como segunda
+  carta estructural.
+- Con ambos resueltos: dataset de modelado DEFINITIVO y a por
+  la submission.
+- Al cierre: commit + push a GitHub.
+
+PLAYGROUND S6E12 — JORNADA 13: BLOQUE 3 (III) — ABLATION DE FILAS + MODELO FINAL
+
+Fecha: 15/12/2026
+
+# Contexto:
+
+- Dataset activo: train_ampliado sin total_working_years
+  (704.689, 27 col), campeón LightGBM tuneado (J11: 0.834841
+  sobre el ampliado). Pago de la deuda más vieja del proyecto:
+  el ablation con/sin datos originales, firmado en J1.
+- Criterio firmado antes de mirar: sintético gana por ≥ +0.002
+  → original fuera; empate ±0.002 → se queda el ampliado;
+  pierde → ampliado confirmado con número.
+- Falsable de la asesora: empate técnico en ±0.001 (5.000 filas
+  = 0.7% del total).
+
+# 1. Ablation de filas: sintético puro vs ampliado
+
+- Diseño: cargar el RAW de la competición (Datos/Raw/train.csv)
+  — mucho mejor que recortar filas del ampliado: el sintético
+  puro de fábrica, sin depender del orden del concat de J2.
+- Preparación: mapeo True/False y Yes/No → 1/0 con el mismo
+  'mapa' del proyecto (coherente con J2), astype('int64'),
+  verificación de dtypes/nunique por print.
+- Sanity checks: shape (699689, 29) ✓, prevalencia 0.1779 ✓
+  (el carnet de identidad que cazó el despiste de J3/J4).
+- Selección por nombre: train_comp[NUM_COLS + CAT_COLS] — el id
+  del raw queda fuera sin drop explícito; el target no se cuela.
+- VERIFICACIÓN de coherencia entre datasets: sets de numéricas
+  y categóricas idénticos en ambos (mismas_num, mismas_cat =
+  True/True) — chequeo de esquema nuevo, elegante, para blindar
+  la comparación.
+- Pipeline reconstruida con construye_pipeline() (hiperparámetros
+  ganadores verificados dentro — print del clasificador antes de
+  lanzar: lección de J13 aplicada).
+- RESULTADO: [0.8353, 0.8358, 0.8345, 0.8359, 0.8353] →
+  0.835346 ± 0.000504 vs ampliado 0.834841 ± 0.0004.
+- VEREDICTO: el SINTÉTICO PURO GANA por +0.0005 — y con
+  dominancia clara: el fold peor del sintético (0.8345) es mejor
+  que la MEDIA del ampliado (0.8348); 4 de 5 folds superan al
+  mejor del ampliado. Falsable del empate ±0.001: PINCHADA.
+
+# 2. Interpretación: por qué las 5.000 filas "ensucian"
+
+- Conexión con la DERIVA del sintético documentada en J4: el
+  sintético es más joven (35.45 vs 37.12), más junior (2.83 vs
+  2.93), menos sueldo (6800 vs 6991), más digitalizado (0.608 vs
+  0.573).
+- Mecanismo: el original es señal real pero OFF-TARGET — su
+  distribución NO es la que hay que predecir (test = 100%
+  sintético). 5.000 filas del "vecino raro" piden otro mundo
+  (edad, sueldo, digitalización) y el modelo gasta ajuste en
+  reconciliar dos poblaciones.
+- Matiz honesto: esto NO invalida el original como REFERENCIA de
+  compatibilidad (J1-J4 sirvió para verificar que el sintético
+  replicaba el fenómeno). Solo dice que no ayuda al ENTRENAMIENTO
+  dirigido a test sintético.
+- LECCIÓN GENERAL (contraintuitiva y valiosa): "datos reales >
+  datos sintéticos" NO siempre es cierto cuando el objetivo es
+  sintético. La doctrina Kaggle de mezclar el original aplica
+  cuando original y test comparten generador/distribución; con
+  deriva, es off-target.
+- La hipótesis de J1 ("el original aporta información genuinamente
+  nueva") era razonable (filas reales, 0 solapamiento) pero la
+  evidencia la desmonta: falsable refutada, de las que enseñan.
+
+# 3. DECISIONES derivadas (cambio de dataset definitivo)
+
+- Sintético puro (699.689) adoptado como dataset de
+  ENTRENAMIENTO definitivo. Resultado en tierra de nadie del
+  criterio (+0.0005 entre empate y umbral) → decisión por meta:
+  alinear el modelo con la distribución del objetivo (test
+  sintético).
+- NUEVO BASELINE del proyecto: 0.835346 (sintético, tuneado) —
+  0.834841 muere como referencia. TODA comparación futura (poda
+  del núcleo incluida) va contra 0.835346.
+- No re-tuneo de hiperparámetros sobre el sintético: decisión
+  pragmática documentada (los óptimos del GridSearch eran casi
+  empates entre sí; delta esperado entre 699.689 y 704.689 filas
+  < 0.0002; transferibilidad asumida entre distribuciones casi
+  idénticas).
+- scale_pos_weight se mantiene en 4.62 (prevalencia 0.1779
+  idéntica).
+- PENDIENTE anotado: en teoría el SHAP del campeón también sería
+  re-validable sobre el sintético; presupuesto de tiempo decide.
+
+# 4. Modelo final consolidado y persistido
+
+- Decisión de diseño: el id del raw se ELIMINA ANTES de
+  persistir (criterio customer_id de churn: identificadores no
+  entrenan; evitar el riesgo de select_dtypes colándolo como
+  numérica en futuros notebooks — memória humana con fugas entre
+  equipos, la cura es dataset persistido ya saneado).
+  assert 'id' not in train_comp.columns.
+- Persistencia: train_sintetico.parquet en Datos/Processed
+  (parquet: menos peso, tipos preservados) + carnet de identidad
+  tras el drop.
+- Flujo de consolidación: modelo_final = construye_pipeline(...)
+  → .fit(train_comp[NUM_COLS + CAT_COLS], train_comp['attrition'])
+  → joblib.dump en ../Modelos/lgbm_final_sintetico.joblib.
+- Higiene de versiones: tres artefactos, tres capítulos —
+  lgbm.joblib (default, ampliado), lgbm_tuneado.joblib (tuneado,
+  ampliado), lgbm_final_sintetico.joblib (FINAL: tuneado +
+  sintético puro). Sin pisar historial; mini-README en Modelos/
+  pendiente.
+- Sanity check de carga: joblib.load + print de la pipeline +
+  predict_proba de prueba (fitted y viva).
+- Para la submission futura: ids_test.parquet (J2) mantiene su
+  papel — los ids del TEST viven ahí; en train no hacen falta.
+
+# Estado del proyecto:
+
+- Dataset definitivo: train_sintetico.parquet (699.689, 28).
+- Modelo final: lgbm_final_sintetico.joblib (tuneado, entrenado
+  sobre sintético puro).
+- Baseline de referencia: 0.835346 ± 0.0005.
+
+# Próxima jornada (J14):
+
+- PODA DEL NÚCLEO ("todas vs informativas"): segunda carta
+  estructural. Diseño propuesto:
+  - Núcleo-10 (agresivo): burnout, engagement, manager_support,
+    wlb, overtime, work_mode, performance_rating, salary_hike,
+    years_since_promotion, perceived_ai_job_risk.
+  - Núcleo-conservador (13): los 7 casi-clavos + las 3 grises +
+    commute + last_review — quitando solo las CONFIRMADAS
+    irrelevantes por triangulación.
+  - wlb incluida a pesar de su desaparición en SHAP top-10
+    (reparto de crédito colineal; en el núcleo recuperaría su
+    crédito — argumento de inclusión).
+  - Criterio firmado antes de mirar: adopta la versión MÁS
+    PODADA que empate (±0.002) con 0.835346 (parsimonia);
+    pierde ≥ 0.002 → descarte documentado; gana ≥ 0.002 →
+    celebración documentada (recorte limpió ruido real).
+  - Falsable: núcleo-10 dará ~0.834-0.835 (empate o pérdida
+    mínima) — la poda en LightGBM con 26 features casi nunca
+    suma porque ya ignora las muertas... pero "casi nunca" no
+    es "nunca" (el ablation de hoy lo demostró).
+- Después del ablation de columnas: dataset DEFINITIVO cerrado
+  y camino a la submission.
+- Al cierre: commit + push a GitHub.
