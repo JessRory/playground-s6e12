@@ -1553,3 +1553,121 @@ Fecha: 15/12/2026
 - Después del ablation de columnas: dataset DEFINITIVO cerrado
   y camino a la submission.
 - Al cierre: commit + push a GitHub.
+
+PLAYGROUND S6E12 — JORNADA 14: BLOQUE 3 (IV) — ABLATION DE COLUMNAS (PODA) + CIERRE ESTRUCTURAL
+
+Fecha: 16/12/2026
+
+# Contexto:
+
+- Dataset definitivo: train_sintetico.parquet (699.689, 28: 27
+  features + target), sin id (eliminado pre-persistencia en J13).
+- Modelo final: lgbm_final_sintetico.joblib (LGBM tuneado,
+  entrenado sobre todo el sintético).
+- BASELINE de referencia: 0.835346 ± 0.0005 (J13).
+- Objetivo de la jornada: ablation de COLUMNAS — el experimento
+  "todas vs informativas" (segunda carta estructural del bloque).
+
+# 1. Diseño del experimento de poda
+
+- Listas decididas POR EVIDENCIA TRIANGULADA (EDA + SHAP lineal +
+  SHAP LGBM), no por cifra redonda:
+  - VARIABLES_NUCLEO (10): burnout, engagement, manager_support,
+    work_life_balance, overtime, work_mode, performance_rating,
+    salary_hike, years_since_promotion, perceived_ai_job_risk.
+    (wlb incluida a pesar de su desaparición en top-10 SHAP:
+    reparto de crédito colineal; en el núcleo recuperaría su
+    crédito — argumento de inclusión documentado).
+  - VARIABLES_CONSERVADORAS (12): núcleo + commute_minutes +
+    last_review_score (las reservas 11-12).
+  - Excluidas por confirmadas irrelevantes (triangulación):
+    age, monthly_income, job_level, years_at_company,
+    num_prior_companies, business_travel, training_hours,
+    marital_status, education_level, department, job_role,
+    gender, stock_option_level, uses_ai_tools.
+- Bugs de sintaxis cazados al definir listas (lección Python):
+  - lista + string revienta (TypeError: can only concatenate
+    list to list) → concatenar con LISTA: nucleo + ['commute'].
+  - corchetes externos envolviendo el resultado → lista anidada
+    rara; la concatenación va SIN corchetes de fuera.
+- Split por tipo resuelto: work_mode es CATEGÓRICA (CAT_*), el
+  resto numéricas (NUM_*) — reparto explícito para el
+  construye_pipeline de cada versión.
+- Criterio firmado antes de mirar: empate ±0.002 → se adopta la
+  versión MÁS PODADA (parsimonia); pierde ≥ 0.002 → descarte
+  documentado; gana ≥ 0.002 → recorte limpió ruido real.
+- Falsable de la asesora: núcleo-10 dará ~0.834-0.835, empate o
+  pérdida mínima.
+
+# 2. Resultados: ESCALERA MONÓTONA contra el dataset completo
+
+| versión     | features | AUC CV           | vs baseline |
+|-------------|----------|------------------|-------------|
+| núcleo      | 10       | 0.832499 ± 0.0004| −0.0028 |
+| conservador | 12       | 0.833068 ± 0.0004| −0.0023 |
+| COMPLETO    | 26       | 0.835346 ± 0.0005| baseline |
+
+- Núcleo: folds 0.8320-0.8330; su MEJOR fold no llega al PEOR
+  del completo (0.8345) — dominancia total, ningún cruce.
+- Conservador (corrído a pesar del fracaso del núcleo — decisión
+  correcta: la hipótesis "las grises/reservas importan" seguía
+  viva): folds 0.8325-0.8336, mismo panorama.
+- VEREDICTO: AMBAS PODAS DESCARTADAS (−0.0028 y −0.0023, ambas
+  por encima del umbral de descarte). La falsable falló por
+  ABAJO (la pérdida fue mayor que "empate o mínima") — el
+  "casi nunca" del LightGBM-que-ya-ignora-las-muertas resultó
+  menos cierto que nunca: los datos sintéticos meten migas de
+  señal en columnas aparentemente muertas.
+- Detalle de rigor: el print original apuntaba a cross_nucleo
+  tras correr el conservador (copia-pega) — corregido y
+  reimprimido con su nombre propio antes de firmar resultados
+  para el LOG. Typo bautizo: cross_consevador (nota al margen).
+
+# 3. Interpretación: por qué gana el equipo completo
+
+- Las refutaciones del EDA eran mayormente por DUPLICACIÓN/ECOS
+  (redundantes entre sí, sin señal ÚNICA fuerte), no por vacías.
+- La señal del fenómeno está DISTRIBUIDA por muchas variables
+  (edad ↔ ingresos ↔ job_level ↔ años beben de la misma fuente):
+  el modelo con 26 usa la redundancia como ensemble interno de
+  predictores correlacionados — promediar muchas versiones
+  ruidosas de la misma señal REDUCE SU VARIANZA.
+- Escalera monótona 10 < 12 < 26: no es "más columnas = magia",
+  es refuerzo por redundancia. Ni siquiera commute+last_review
+  (las reservas) acercaron al completo: el valor estaba en el
+  grueso, no en las dos sueltas.
+- La parsimonia PIERDE, el dato manda — y es una victoria de
+  método: probado, medido y descartado con número, no por dogma
+  de simplicidad. Nadie puede decir "26 variables sin saber si
+  hacen falta".
+
+# 4. CIERRE DEL CAPÍTULO STRUCTURAL (estado definitivo)
+
+| experimento               | resultado      | decisión |
+|---------------------------|----------------|----------|
+| Ablation filas (original) | +0.0005 sint.  | dataset = sintético puro ✅ |
+| FE V1 (binaria overtime)  | +0.000007      | empate, no adopta ✅ |
+| FE V2 (salary tramos)     | extrapolada   | no ejecutada ✅ |
+| Poda núcleo-10            | −0.0028        | descartado ✅ |
+| Poda conservador-12       | −0.0023        | descartado ✅ |
+
+- DATASET DEFINITIVO: sintético puro, 26 features, 699.689 filas.
+- MODELO FINAL: LGBM tuneado (lr 0.05, 400 estimadores,
+  num_leaves 31, colsample 0.8, min_child_samples 100,
+  scale_pos_weight 4.62), entrenado sobre todo el sintético,
+  persistido en lgbm_final_sintetico.joblib.
+- BASELINE: 0.835346 ± 0.0005.
+- Camino estructural AGOTADO: filas, columnas y FE probados
+  con veredicto. El proyecto queda a las puertas de la
+  SUBMISSION.
+
+# Próxima jornada (J15):
+
+- SUBMISSION: predecir sobre test.csv con
+  lgbm_final_sintetico.joblib cargado, montar el CSV con los
+  ids de ids_test.parquet, subir a Kaggle (columna attrition
+  con la probabilidad, formato de sample_submission).
+- Pendientes sueltos de mantenimiento: mini-README de la
+  carpeta Modelos/ (tres artefactos, tres capítulos), typo
+  cross_consevador si se reutiliza.
+- Al cierre: commit + push a GitHub.
