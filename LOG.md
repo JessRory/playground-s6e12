@@ -1671,3 +1671,46 @@ Fecha: 16/12/2026
   carpeta Modelos/ (tres artefactos, tres capítulos), typo
   cross_consevador si se reutiliza.
 - Al cierre: commit + push a GitHub.
+
+PLAYGROUND S6E12 — JORNADA 14: BLOQUE 3 (IV) — ABLATION DE COLUMNAS (PODA) + CIERRE ESTRUCTURAL
+
+Fecha: 17/12/2026
+
+**Contexto:** modelo final LightGBM (`lgbm_final_competicion.joblib`) ya persistido tras tuning.
+Test de la competición cargado desde `../Datos/Raw/test.csv` (299.867 filas, 28 columnas).
+
+**Pasos seguidos:**
+1. Extracción de `id` a variable aparte para el submission.
+2. Eliminación de `id` y `total_working_years` en test (misma preparación que en train, coherente con la eliminación decidida en el EDA).
+3. Sanity check de columnas contra `modelo.feature_names_in_`: mismo conjunto y mismo orden (26 columnas).
+
+**Depuración:** el assert inicial falló con conjunto de diferencias vacío; diagnosticado como
+estado intermedio del kernel (celdas ejecutadas fuera de orden). Con ejecución secuencial
+limpia el assert pasa. Lección reforzada: reiniciar kernel y ejecutar en orden ante asserts "imposibles".
+
+**Chequeo de probabilidades (`predict_proba`):**
+- Rango: [0.003, 0.983]. Media: 0.388, muy por encima de la prevalencia (~17.8%).
+- Causa esperada: `scale_pos_weight ≈ 4.62` infla sistemáticamente las probabilidades;
+  el modelo NO está calibrado y no necesita estarlo (métrica AUC, ranking-based).
+- Corte en 0.5: 35.3% de positivos, coherente con el inflado (~2× prevalencia).
+- Percentiles [10, 25, 50, 75, 90] = [0.054, 0.134, 0.341, 0.623, 0.805]:
+  reparto progresivo por todo el rango, sin amontonamiento → discriminación sana.
+
+**Decisión:** se entrega `y_proba` directamente como probabilidad, sin umbral ni binarizar,
+pues la métrica de la competición es AUC.
+
+**Artefactos:** `submission.csv` (id + attrition), 299.867 filas, con `index=False`.
+
+**Resultado:** Public score **0.83653 AUC** tras el primer submission.
+
+**Interpretación:** resultado superior a la CV (0.8331 ± 0.0004), con una ganancia de +0.0035.
+Se considera esperable y no sospechoso por dos razones:
+- Con 299.867 filas de test, la variabilidad muestral puede favorecer ligeramente.
+- El modelo final se entrenó con el 100% de train, mientras que la CV siempre evaluaba
+  modelos entrenados con el 80% (cada fold cedía un 20%). La CV tiende a estimar
+  conservadoramente el rendimiento del modelo final.
+Pendiente: private score al cierre de la competición, que es el que cuenta para la clasificación final.
+
+**Estado del proyecto:** flujo completo cerrado: EDA → MI → baselines → concurso de modelos →
+tuning GridSearchCV → SHAP → ablation → selección final → evaluación en test → submission.
+Primer submission con public score 0.83653.
